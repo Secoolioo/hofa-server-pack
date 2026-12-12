@@ -52,18 +52,19 @@ def quader(von, bis, textur, oben=None, unten=None, uv_seite=None):
     return {"from": von, "to": bis, "faces": flaechen}
 
 
-# Koordinaten in 1/16 Block; y 0..32 = zwei Blöcke. Unterer Block deckt das Leuchtfeuer vollständig ab.
+# Koordinaten in 1/16 Block; y 0..32 = zwei Blöcke (Minecraft erlaubt höchstens 32). Unterer Block umschließt das
+# Leuchtfeuer mit mindestens 0,5 px Abstand: deckungsgleiche oder fast deckungsgleiche Flächen flackern (Z-Fighting).
 elemente = [
-    quader([-1.5, 0, -1.5], [17.5, 1.5, 17.5], "dunkel"),                      # Fußplatte (breiteste Stufe)
-    quader([-0.8, 1.5, -0.8], [16.8, 3.5, 16.8], "ziegel"),                    # zweite Stufe
-    quader([-0.1, 3.5, -0.1], [16.1, 13.5, 16.1], "runen", oben="glatt", uv_seite=[0, 0, 16, 16]),  # Sockel mit Runen
-    quader([-0.6, 13.5, -0.6], [16.6, 16, 16.6], "gemeisselt", oben="glatt"),  # Sockelkante
-    quader([1.5, 16, 1.5], [14.5, 18, 14.5], "dunkel"),                        # Säulenfuß
-    quader([2.5, 18, 2.5], [13.5, 26.5, 13.5], "runen", oben="glatt", unten="glatt", uv_seite=[0, 0, 16, 16]),  # Runensäule
-    quader([1, 26.5, 1], [15, 28.5, 15], "dunkel"),                            # Kappe
-    quader([2.5, 28.5, 2.5], [13.5, 30, 13.5], "gemeisselt", oben="glatt"),    # Kappenstufe
-    quader([5, 30, 5], [11, 31, 11], "dunkel"),                                # Krone
-    quader([6.5, 31, 6.5], [9.5, 32, 9.5], "amethyst"),                        # Kristall
+    quader([-1.8, 0, -1.8], [17.8, 1.5, 17.8], "dunkel"),                      # Fußplatte (breiteste Stufe)
+    quader([-1.2, 1.5, -1.2], [17.2, 3.5, 17.2], "ziegel"),                    # zweite Stufe
+    quader([-0.5, 3.5, -0.5], [16.5, 13.5, 16.5], "runen", oben="glatt", uv_seite=[0, 0, 16, 16]),  # Sockel mit Runen
+    quader([-0.9, 13.5, -0.9], [16.9, 16.5, 16.9], "gemeisselt", oben="glatt"),  # Sockelkante (über der Leuchtfeuer-Oberseite)
+    quader([1.5, 16.5, 1.5], [14.5, 18.5, 14.5], "dunkel"),                    # Säulenfuß
+    quader([2.5, 18.5, 2.5], [13.5, 27, 13.5], "runen", oben="glatt", unten="glatt", uv_seite=[0, 0, 16, 16]),  # Runensäule
+    quader([1, 27, 1], [15, 29, 15], "dunkel"),                                # Kappe
+    quader([2.5, 29, 2.5], [13.5, 30.5, 13.5], "gemeisselt", oben="glatt"),    # Kappenstufe
+    quader([5, 30.5, 5], [11, 31.5, 11], "dunkel"),                            # Krone
+    quader([6.5, 31.5, 6.5], [9.5, 32, 9.5], "amethyst"),                      # Kristall
 ]
 modell = {
     "textures": {"particle": "minecraft:block/stone_bricks", "dunkel": "minecraft:block/polished_deepslate",
