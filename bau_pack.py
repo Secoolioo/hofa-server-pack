@@ -9,6 +9,8 @@
 #  - Tooltip-Stile hofa:wegstein_<farbe> mit Rahmen in der Wegstein-Farbe.
 #  - Runenring hofa:wegstein_ring (kreist um die Säule), Lichtschein hofa:wegstein_schein (hinter dem Kristall),
 #    einfarbiger Reise-Schleier \ue100 (seit HofaBots 1.13.1 unbenutzt).
+#  - Wolkenbank \ue110/\ue111 (Paket v6): HofaBots 1.14.1 schiebt sie als Titel über den Bildschirm, während die Kamera
+#    beim Reisen zum Ziel springt (Wolken-Wisch).
 #  - Bildfilter der Kamerafahrt (HofaBots 1.14.0, wie der Charakterwechsel in GTA V): ersetzt post_effect/creeper, den der
 #    Client anlegt, solange man als Zuschauer durch einen Creeper schaut, durch einen entsättigten, leicht kühlen Look.
 # Aufruf: python3 bau_pack.py <client-jar> <zielordner>   -> <zielordner>/HofaServerPack.zip und SHA-1
@@ -429,6 +431,72 @@ def schleier():
     return Image.new("RGBA", (16, 9), (150, 150, 150, 255))
 
 
+WOLKE_H = 300  # Wolkenbank-Hälfte 256x128 -> 600 breit; zusammen 1200x300 Titel-Einheiten (deckt auch 4K bei GUI-Größe 2)
+
+
+def wolkenbank():
+    """Wolkenwand für den Wisch der Kamerafahrt (HofaBots schiebt sie als Titel über den Bildschirm, während die Kamera
+    zum Ziel springt): Minecraft-artige Blockwolke, in der Mitte geschlossen (deckt den Sprung ganz ab), linke und rechte
+    Kante aus runden Bäuschen mit losen Fetzen davor; oben Licht, unten Schatten. Ober- und Unterkante liegen bei üblichen
+    GUI-Größen außerhalb des Bildschirms. Liefert die linke und rechte Hälfte (je 256x128)."""
+    rng = random.Random(26)
+    sp, ze, zelle = 64, 16, 8  # 64x16 Zellen à 8x8 px = 512x128
+    # Jede Zeile von der äußersten linken bis zur äußersten rechten Bausch-Kante füllen: so gibt es im Inneren keine
+    # Löcher oder Spalten, durch die beim Sprung die Welt durchscheinen könnte
+    links_kante = [18.0] * ze
+    rechts_kante = [sp - 18.0] * ze
+
+    def bausch(cx, cy, r, seite):
+        for y in range(ze):
+            dy = (y + 0.5 - cy) * 1.15
+            if dy * dy < r * r:
+                breite = math.sqrt(r * r - dy * dy)
+                if seite == 1:
+                    links_kante[y] = min(links_kante[y], cx - breite)
+                else:
+                    rechts_kante[y] = max(rechts_kante[y], cx + breite)
+
+    fetzen = []
+    for seite in (1, -1):  # linke Kante (1) und gespiegelt die rechte (-1)
+        def spalte(c):
+            return c if seite == 1 else sp - c
+        for i in range(6):  # große, runde Bäusche übereinander bilden die gewellte Vorderkante
+            bausch(spalte(rng.uniform(10.0, 15.0)), 1.0 + i * 2.8 + rng.uniform(-0.6, 0.6), rng.uniform(4.2, 6.2), seite)
+        for _ in range(3):  # kleinere Bäusche davor
+            bausch(spalte(rng.uniform(6.0, 9.5)), rng.uniform(3.0, 13.0), rng.uniform(2.2, 3.4), seite)
+        for _ in range(3):  # lose Fetzen vor der Kante
+            fetzen.append((spalte(rng.uniform(1.5, 4.0)), rng.uniform(3.0, 13.0), rng.uniform(1.0, 1.7)))
+    voll = [[links_kante[y] <= x + 0.5 <= rechts_kante[y] for x in range(sp)] for y in range(ze)]
+    for cx, cy, r in fetzen:
+        for y in range(ze):
+            for x in range(sp):
+                if (x + 0.5 - cx) ** 2 + ((y + 0.5 - cy) * 1.15) ** 2 <= r * r:
+                    voll[y][x] = True
+    bild = Image.new("RGBA", (sp * zelle, ze * zelle), (0, 0, 0, 0))
+    d = ImageDraw.Draw(bild)
+    for y in range(ze):
+        for x in range(sp):
+            if not voll[y][x]:
+                continue
+            oben = y > 0 and not voll[y - 1][x]
+            unten = y < ze - 1 and not voll[y + 1][x]
+            rand = (x > 0 and not voll[y][x - 1]) or (x < sp - 1 and not voll[y][x + 1])
+            hell = 252 - int(26 * y / (ze - 1))  # oben weiß, unten grauer
+            if oben:
+                hell = 255
+            elif unten:
+                hell -= 30
+            elif rand:
+                hell -= 10
+            deckung = 236 if rand or oben or unten else 255
+            d.rectangle([x * zelle, y * zelle, x * zelle + zelle - 1, y * zelle + zelle - 1],
+                        fill=(hell, hell, min(255, hell + 6), deckung))
+    links, rechts = bild.crop((0, 0, 256, 128)), bild.crop((256, 0, 512, 128))
+    for haelfte in (links, rechts):
+        haelfte.putpixel((255, 127), (255, 255, 255, 8))  # Breite = letzte nicht transparente Spalte
+    return links, rechts
+
+
 # Abstände: .. nach links (1, 2, 4, ... 256 px), .. nach rechts
 ABSTAENDE = {}
 for i in range(9):
@@ -441,6 +509,9 @@ schrift = {"providers": [
     {"type": "bitmap", "file": "hofa:font/gui_akzent.png", "height": GUI_H, "ascent": 13, "chars": [""]},
     {"type": "bitmap", "file": "hofa:font/gui_zier.png", "height": 7, "ascent": 7, "chars": [""]},
     {"type": "bitmap", "file": "hofa:font/schleier.png", "height": SCHLEIER_H, "ascent": SCHLEIER_H // 2 - 3, "chars": [""]},
+    # Wolkenbank (links \ue110, rechts \ue111), senkrecht mittig: Oberkante = -10 + 7 - ascent = -WOLKE_H / 2
+    {"type": "bitmap", "file": "hofa:font/wolke_links.png", "height": WOLKE_H, "ascent": WOLKE_H // 2 - 3, "chars": ["\ue110"]},
+    {"type": "bitmap", "file": "hofa:font/wolke_rechts.png", "height": WOLKE_H, "ascent": WOLKE_H // 2 - 3, "chars": ["\ue111"]},
 ] + [
     # Slot-Rahmen für Reihe r: Oberkante 17 + 18r, also ascent 7 - (17 + 18r - 6)
     {"type": "bitmap", "file": "hofa:font/gui_platz.png", "height": 18, "ascent": -4 - 18 * r, "chars": [chr(0xE010 + r)]}
@@ -521,6 +592,8 @@ dateien = {
     "assets/hofa/textures/font/gui_stern.png": png(gui_stern()),
     "assets/hofa/textures/font/gui_zier.png": png(gui_zier()),
     "assets/hofa/textures/font/schleier.png": png(schleier()),
+    "assets/hofa/textures/font/wolke_links.png": png(wolkenbank()[0]),
+    "assets/hofa/textures/font/wolke_rechts.png": png(wolkenbank()[1]),
 }
 tooltip = "assets/hofa/textures/gui/sprites/tooltip/"
 for name, rahmen in [(k, tooltip_rahmen(v)) for k, v in FARBEN.items()] + [("regenbogen", tooltip_regenbogen())]:
@@ -558,6 +631,11 @@ def vorschau():
 vorschau().save(os.path.join(ZIEL, "vorschau_menue.png"))
 glyphen_textur().resize((256, 256), Image.NEAREST).save(os.path.join(ZIEL, "vorschau_runen.png"))
 ring_textur().resize((256, 256), Image.NEAREST).save(os.path.join(ZIEL, "vorschau_ring.png"))
+l, r = wolkenbank()
+wisch = Image.new("RGBA", (512, 128), (70, 110, 160, 255))
+wisch.alpha_composite(l, (0, 0))
+wisch.alpha_composite(r, (256, 0))
+wisch.resize((1024, 256), Image.NEAREST).save(os.path.join(ZIEL, "vorschau_wolke.png"))
 
 ziel = os.path.join(ZIEL, "HofaServerPack.zip")
 with zipfile.ZipFile(ziel, "w", zipfile.ZIP_DEFLATED) as z:

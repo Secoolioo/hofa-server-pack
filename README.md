@@ -16,6 +16,8 @@ Inhalt (eigenes Design, nur Vanilla-Texturen plus selbst gezeichnete Grafiken):
 - Bildfilter der Kamerafahrt beim Reisen (nach dem Charakterwechsel in GTA V): ersetzt `post_effect/creeper`, den der
   Client anlegt, solange man als Zuschauer durch einen Creeper schaut, durch einen entsättigten, leicht kühlen Look.
   Der Server nutzt dafür einen unsichtbaren Creeper als Kamera.
+- Wolkenbank (`\ue110`/`\ue111` in `hofa:gui`, ab v6): der Server schiebt sie als Titel über den Bildschirm, während
+  die Kamerafahrt zum Ziel springt (Wolken-Wisch), blockig wie die Minecraft-Wolken.
 
 Das Paket wird beim Joinen automatisch vom Server angeboten. Die fertige Datei hängt an den Releases.
 
