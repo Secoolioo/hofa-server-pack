@@ -12,7 +12,10 @@ Inhalt (eigenes Design, nur Vanilla-Texturen plus selbst gezeichnete Grafiken):
 - Tooltip-Stile `hofa:wegstein_<farbe>` mit Rahmen in der Wegstein-Farbe.
 - Runenring `hofa:wegstein_ring` (kreist um die Säule) und Lichtschein `hofa:wegstein_schein` (hinter dem Kristall).
 - Menü-Hintergrund für das ganze Kistenfenster samt Inventar, Favoriten-Sterne, Zierrauten und ein einfarbiger
-  Reise-Schleier (`\ue100`), den der Server als Titel über den Bildschirm legt.
+  Reise-Schleier (`\ue100`, seit Plugin-Version 1.13.1 unbenutzt).
+- Bildfilter der Kamerafahrt beim Reisen (nach dem Charakterwechsel in GTA V): ersetzt `post_effect/creeper`, den der
+  Client anlegt, solange man als Zuschauer durch einen Creeper schaut, durch einen entsättigten, leicht kühlen Look.
+  Der Server nutzt dafür einen unsichtbaren Creeper als Kamera.
 
 Das Paket wird beim Joinen automatisch vom Server angeboten. Die fertige Datei hängt an den Releases.
 

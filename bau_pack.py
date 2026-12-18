@@ -8,7 +8,9 @@
 #    Abstandszeichen; das Plugin setzt sie im Fenstertitel zusammen.
 #  - Tooltip-Stile hofa:wegstein_<farbe> mit Rahmen in der Wegstein-Farbe.
 #  - Runenring hofa:wegstein_ring (kreist um die Säule), Lichtschein hofa:wegstein_schein (hinter dem Kristall),
-#    einfarbiger Reise-Schleier \ue100 (wird als Titel über den ganzen Bildschirm gelegt).
+#    einfarbiger Reise-Schleier \ue100 (seit HofaBots 1.13.1 unbenutzt).
+#  - Bildfilter der Kamerafahrt (HofaBots 1.14.0, wie der Charakterwechsel in GTA V): ersetzt post_effect/creeper, den der
+#    Client anlegt, solange man als Zuschauer durch einen Creeper schaut, durch einen entsättigten, leicht kühlen Look.
 # Aufruf: python3 bau_pack.py <client-jar> <zielordner>   -> <zielordner>/HofaServerPack.zip und SHA-1
 import hashlib, io, json, math, os, random, sys, zipfile
 from PIL import Image, ImageDraw, ImageFilter
@@ -478,7 +480,25 @@ def tooltip_regenbogen():
     return rahmen
 
 
+def kamera_filter():
+    """post_effect/creeper als Graufilter. color_convolve rechnet erst die Matrix, dann Sättigung x1,8 (fest im Shader):
+    Matrix mit Sättigung s/1,8 ergibt am Ende s. Graugewichte wie im Shader (0,3 / 0,59 / 0,11)."""
+    s = 0.2 / 1.8
+    grau = (0.3, 0.59, 0.11)
+    zeilen = [[round((1 - s) * grau[j] + (s if i == j else 0), 4) for j in range(3)] for i in range(3)]
+    return {"targets": {"swap": {}}, "passes": [
+        {"vertex_shader": "minecraft:core/screenquad", "fragment_shader": "minecraft:post/color_convolve",
+         "inputs": [{"sampler_name": "In", "target": "minecraft:main"}], "output": "swap",
+         "uniforms": {"ColorConfig": [{"name": n, "type": "vec3", "value": z}
+                                      for n, z in zip(("RedMatrix", "GreenMatrix", "BlueMatrix"), zeilen)]}},
+        {"vertex_shader": "minecraft:core/screenquad", "fragment_shader": "minecraft:post/blit",
+         "inputs": [{"sampler_name": "In", "target": "swap"}], "output": "minecraft:main",
+         "uniforms": {"BlitConfig": [{"name": "ColorModulate", "type": "vec4", "value": [0.97, 0.99, 1.04, 1.0]}]}},
+    ]}
+
+
 dateien = {
+    "assets/minecraft/post_effect/creeper.json": json.dumps(kamera_filter(), indent=1).encode(),
     "pack.mcmeta": json.dumps({"pack": {"description": "Hofa-Server: Wegsteine", "min_format": 97, "max_format": 97}},
                               ensure_ascii=False, indent=1).encode(),
     "assets/hofa/items/wegstein.json": json.dumps(item_definition("hofa:item/wegstein")).encode(),
