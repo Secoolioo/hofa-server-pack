@@ -7,6 +7,8 @@
 #  - Wegstein-Menü: eigene Schrift hofa:gui mit Hintergrund, Akzent (eingefärbt), leuchtenden Slot-Rahmen und
 #    Abstandszeichen; das Plugin setzt sie im Fenstertitel zusammen.
 #  - Tooltip-Stile hofa:wegstein_<farbe> mit Rahmen in der Wegstein-Farbe.
+#  - Runenring hofa:wegstein_ring (kreist um die Säule), Lichtschein hofa:wegstein_schein (hinter dem Kristall),
+#    einfarbiger Reise-Schleier \ue100 (wird als Titel über den ganzen Bildschirm gelegt).
 # Aufruf: python3 bau_pack.py <client-jar> <zielordner>   -> <zielordner>/HofaServerPack.zip und SHA-1
 import hashlib, io, json, math, os, random, sys, zipfile
 from PIL import Image, ImageDraw, ImageFilter
@@ -177,27 +179,114 @@ kristall_modell = {
 }
 
 
+def ring_textur():
+    """16x16, transparent: vier weiße Runen mit Schein (je ein 8x8-Viertel) für den Runenring."""
+    rng = random.Random(23)
+    glyphen = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    g = ImageDraw.Draw(glyphen)
+    for qx in (0, 8):
+        for qy in (0, 8):
+            rune(g, qx + 2, qy + 1, rng, (255, 255, 255, 255), 4, 4)
+    schein = glyphen.filter(ImageFilter.GaussianBlur(0.8))
+    schein.putalpha(schein.getchannel("A").point(lambda v: min(200, int(v * 2))))
+    bild = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    bild.alpha_composite(schein)
+    bild.alpha_composite(glyphen)
+    return bild
+
+
+BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+
+
+def schein_textur(n=64):
+    """n x n: weicher, runder Lichtschein (weiß, nach außen durchsichtig); wird eingefärbt.
+    Der Client verwirft Texel mit Alpha < 0,1 (item.fsh, ALPHA_CUTOUT 0.1). Deshalb ist der schwache Rand
+    ein Punktmuster aus Alpha 26, dessen Mittelwert dem Verlauf folgt."""
+    bild = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    px = bild.load()
+    m = n / 2
+    for y in range(n):
+        for x in range(n):
+            r = math.hypot(x - (m - 0.5), y - (m - 0.5)) / m
+            if r < 1:
+                a = 120 * (1 - r) ** 2
+                if a < 26:
+                    a = 26 if a / 26 * 16 > BAYER4[y % 4][x % 4] + 0.5 else 0
+                if a:
+                    px[x, y] = (255, 255, 255, int(a))
+    return bild
+
+
+# --- Runenring: acht leuchtende Runenplatten im Kreis (Radius 11 px), kreist um die Säule ---------------------------
+def platte(von, bis, uv, drehen):
+    element = leuchtend({"from": von, "to": bis, "faces": {
+        s: {"texture": "#r", "uv": uv if s in ("north", "south", "east", "west") else [uv[0], uv[1], uv[0] + 1, uv[1] + 1]}
+        for s in ("north", "south", "east", "west", "up", "down")}})
+    if drehen:
+        element["rotation"] = {"origin": [8, 8, 8], "axis": "y", "angle": 45}
+    return element
+
+
+ring_elemente = []
+for i, (von, bis) in enumerate((([6, 6.5, -3.25], [10, 9.5, -2.75]), ([6, 6.5, 18.75], [10, 9.5, 19.25]),
+                                ([18.75, 6.5, 6], [19.25, 9.5, 10]), ([-3.25, 6.5, 6], [-2.75, 9.5, 10]))):
+    for drehen in (False, True):
+        q = (i * 2 + drehen) % 4
+        ring_elemente.append(platte(von, bis, [8 * (q % 2), 8 * (q // 2), 8 * (q % 2) + 8, 8 * (q // 2) + 6], drehen))
+ring_modell = {"textures": {"particle": "hofa:block/wegstein_ring", "r": "hofa:block/wegstein_ring"},
+               "elements": ring_elemente}
+
+# --- Lichtschein hinter dem Kristall: eine Fläche, die sich per Billboard zur Kamera dreht ---------------------------
+schein_modell = {"textures": {"particle": "hofa:block/wegstein_schein", "s": "hofa:block/wegstein_schein"},
+                 "elements": [leuchtend({"from": [0, 0, 8], "to": [16, 16, 8], "faces": {
+                     "north": {"texture": "#s", "uv": [0, 0, 16, 16]}, "south": {"texture": "#s", "uv": [0, 0, 16, 16]}}})]}
+
+
 def item_definition(modell_id):
     return {"model": {"type": "minecraft:model", "model": modell_id,
                       "tints": [{"type": "minecraft:custom_model_data", "index": 0, "default": argb(STANDARD)}]}}
 
 
 # --- Wegstein-Menü (Schrift hofa:gui) -----------------------------------------------------------------------------
-# Kisten-Fenster mit 6 Reihen: Titel bei (8, 6), Slot (Reihe r, Spalte c) mit Rahmen ab (7 + 18c, 17 + 18r).
+# Kisten-Fenster mit 6 Reihen: Titel bei (8, 6), Slot (Reihe r, Spalte c) mit Rahmen ab (7 + 18c, 17 + 18r); darunter
+# das Spieler-Inventar (Rahmen ab (7 + 18c, 138 + 18k), Schnellleiste ab y 196) und die Beschriftung "Inventar" bei (8, 128).
 # Bitmap-Zeichen: Oberkante = Titel-y + 7 - ascent; ascent darf nie größer als height sein, sonst lädt die Schrift nicht.
 # Schriftatlas ist 256x256 -> jedes Bild kleiner als 256 px. Breite eines Zeichens = letzte nicht transparente Spalte,
 # deshalb steht in der letzten Spalte immer ein (fast unsichtbares) Pixel; Vorschub = Breite + 1.
-GUI_B, GUI_H = 176, 125  # oberer Teil des Kistenfensters (Titelzeile + 6 Slot-Reihen), darunter bleibt das Inventar Vanilla
+GUI_B, GUI_H, OBEN = 176, 221, 125  # ganzes Fenster; OBEN = Titelzeile + 6 Slot-Reihen
+
+
+def vanilla_fenster():
+    """Das Kistenfenster so, wie Vanilla es aus generic_54 zusammensetzt (oben 125 Zeilen, unten ab Zeile 126)."""
+    g = vanilla("gui/container/generic_54")
+    f = Image.new("RGBA", (GUI_B, GUI_H), (0, 0, 0, 0))
+    f.paste(g.crop((0, 0, GUI_B, OBEN)), (0, 0))
+    f.paste(g.crop((0, 126, GUI_B, 222)), (0, OBEN))
+    assert f.getpixel((7, 138))[:3] == (55, 55, 55) and f.getpixel((7, 196))[:3] == (55, 55, 55), "Inventar-Slots verschoben"
+    return f
+
+
+def mulde(d, x, y, fuellung):
+    """Eingelassener Slot 18x18 ab (x, y): dunkle Kante oben/links, helle unten/rechts."""
+    d.rectangle([x, y, x + 17, y + 17], fill=fuellung)
+    d.line([(x, y), (x + 17, y)], fill=(8, 6, 12, 255))
+    d.line([(x, y), (x, y + 17)], fill=(8, 6, 12, 255))
+    d.line([(x + 1, y + 17), (x + 17, y + 17)], fill=(52, 45, 74, 255))
+    d.line([(x + 17, y + 1), (x + 17, y + 17)], fill=(52, 45, 74, 255))
 
 
 def gui_hintergrund():
-    maske = vanilla("gui/container/generic_54").crop((0, 0, GUI_B, GUI_H)).getchannel("A")
+    maske = vanilla_fenster().getchannel("A")
     rng = random.Random(11)
     bild = Image.new("RGBA", (GUI_B, GUI_H))
     px = bild.load()
     for y in range(GUI_H):
-        t = y / (GUI_H - 1)
-        r, g, b = 34 - 12 * t, 28 - 10 * t, 50 - 18 * t
+        if y < OBEN:
+            t = y / (OBEN - 1)
+            r, g, b = 34 - 12 * t, 28 - 10 * t, 50 - 18 * t
+        else:
+            t = (y - OBEN) / (GUI_H - OBEN)
+            r, g, b = 27 - 8 * t, 23 - 7 * t, 40 - 12 * t
         for x in range(GUI_B):
             n = rng.randint(-2, 2)
             px[x, y] = (int(r) + n, int(g) + n, int(b) + n, 255)
@@ -210,21 +299,38 @@ def gui_hintergrund():
         rng2 = random.Random(x0)
         for y in (40, 57, 74, 91):
             rune(d, x0 + 6, y, rng2, (12, 10, 18, 255), 5, 7)
-    d.rectangle([3, 106, GUI_B - 4, GUI_H - 1], fill=(15, 12, 23, 255))         # Knopfleiste
+    for r in range(1, 5):                                                        # leere Ziel-Plätze (7x4)
+        for c in range(1, 8):
+            mulde(d, 7 + 18 * c, 17 + 18 * r, (25, 21, 37, 255))
+    d.rectangle([3, 106, GUI_B - 4, OBEN - 1], fill=(15, 12, 23, 255))         # Knopfleiste
     d.line([(3, 105), (GUI_B - 4, 105)], fill=(10, 8, 15, 255))
-    # Rand: dunkle Außenlinie entlang der Vanilla-Form, innen Lichtkante oben/links, Schatten rechts
+    d.line([(2, OBEN - 1), (GUI_B - 3, OBEN - 1)], fill=(7, 6, 11, 255))      # Fuge zum Inventar
+    # Messingschild hinter der Vanilla-Beschriftung "Inventar" (dunkelgrau bei (8, 128), auf dunklem Grund unlesbar)
+    for y in range(126, 138):
+        t = (y - 126) / 11
+        d.line([(5, y), (66, y)], fill=(int(214 - 66 * t), int(176 - 62 * t), int(94 - 46 * t), 255))
+    d.rectangle([5, 126, 66, 137], outline=(58, 40, 14, 255))
+    d.line([(6, 127), (65, 127)], fill=(246, 218, 150, 255))
+    for x, y in ((7, 129), (64, 129), (7, 135), (64, 135)):
+        d.point((x, y), fill=(96, 70, 26, 255))
+    for k in range(3):                                                           # Spieler-Inventar
+        for c in range(9):
+            mulde(d, 7 + 18 * c, 138 + 18 * k, (33, 28, 47, 255))
+    for c in range(9):                                                           # Schnellleiste
+        mulde(d, 7 + 18 * c, 196, (36, 30, 52, 255))
+    # Rand: dunkle Außenlinie entlang der Vanilla-Form, innen Lichtkante oben/links, Schatten rechts/unten
     m = maske.load()
     for y in range(GUI_H):
         for x in range(GUI_B):
             if not m[x, y]:
                 continue
-            aussen = any(not (0 <= x + dx < GUI_B) or (0 <= y + dy < GUI_H and not m[x + dx, y + dy]) or y + dy < 0
-                         for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            if aussen:
+            if any(not (0 <= x + dx < GUI_B and 0 <= y + dy < GUI_H) or not m[x + dx, y + dy]
+                   for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 px[x, y] = (6, 5, 10, 255)
-    d.line([(1, 2), (1, GUI_H - 1)], fill=(60, 50, 86, 255))
+    d.line([(1, 2), (1, GUI_H - 4)], fill=(60, 50, 86, 255))
     d.line([(2, 1), (GUI_B - 3, 1)], fill=(60, 50, 86, 255))
-    d.line([(GUI_B - 2, 2), (GUI_B - 2, GUI_H - 1)], fill=(10, 8, 15, 255))
+    d.line([(GUI_B - 2, 2), (GUI_B - 2, GUI_H - 3)], fill=(10, 8, 15, 255))
+    d.line([(3, GUI_H - 2), (GUI_B - 3, GUI_H - 2)], fill=(10, 8, 15, 255))
     bild.putalpha(maske)
     return bild
 
@@ -251,6 +357,18 @@ def gui_akzent():
         rng2 = random.Random(x0)
         for y in (40, 57, 74, 91):
             rune(d, x0 + 6, y, rng2, w + (255,), 5, 7)
+    # Flügel links und rechts vom Wegstein, an dem man steht (Reihe 0, Slot 4 = x 79..96, Mitte y 26)
+    for spiegel in (False, True):
+        def x(v):
+            return GUI_B - 1 - v if spiegel else v
+        d.line([(x(18), 26), (x(74), 26)], fill=w + (200,))
+        d.line([(x(38), 23), (x(70), 23)], fill=w + (110,))
+        d.line([(x(38), 29), (x(70), 29)], fill=w + (110,))
+        raute(d, x(18), 26, 2, w + (255,))
+        raute(d, x(36), 26, 2, w + (255,))
+        d.polygon([(x(71), 22), (x(75), 26), (x(71), 30)], fill=w + (235,))
+    d.line([(4, OBEN), (GUI_B - 5, OBEN)], fill=w + (150,))                    # Kante zum Inventar
+    raute(d, 88, OBEN, 2, w + (230,))
     schein = linien.filter(ImageFilter.GaussianBlur(1.4))
     schein.putalpha(schein.getchannel("A").point(lambda v: min(150, int(v * 1.3))))
     bild = Image.new("RGBA", (GUI_B, GUI_H), (0, 0, 0, 0))
@@ -278,18 +396,56 @@ def gui_platz():
     return bild
 
 
+def gui_stern():
+    """Favoriten-Stern 7x7 in doppelter Auflösung, sitzt auf der oberen rechten Ecke des Slot-Rahmens (ragt nur wenig
+    unter das Item, das über dem Titel gezeichnet wird); weiß mit dunkler Kante, wird gold gefärbt."""
+    gross = Image.new("RGBA", (112, 112), (0, 0, 0, 0))
+    d = ImageDraw.Draw(gross)
+    punkte = []
+    for i in range(10):
+        r = 52 if i % 2 == 0 else 22
+        a = -math.pi / 2 + i * math.pi / 5
+        punkte.append((56 + r * math.cos(a), 60 + r * math.sin(a)))
+    d.polygon(punkte, fill=(255, 255, 255, 255), outline=(40, 30, 10, 255), width=8)
+    bild = gross.resize((14, 14), Image.LANCZOS)
+    bild.putpixel((13, 13), (255, 255, 255, max(8, bild.getpixel((13, 13))[3])))  # Breite sicher 14
+    return bild
+
+
+def gui_zier():
+    """Raute 7x7 als Zierzeichen links und rechts vom Titel (Breite bekannt, anders als bei ✦ aus der Unifont)."""
+    bild = Image.new("RGBA", (7, 7), (0, 0, 0, 0))
+    d = ImageDraw.Draw(bild)
+    raute(d, 3, 3, 3, (255, 255, 255, 255))
+    d.point((3, 3), fill=(255, 255, 255, 255))
+    return bild
+
+
+def schleier():
+    """Reise-Übergang: einfarbige Fläche (wird in der Zielfarbe eingefärbt), als Titel über den ganzen Bildschirm.
+    Eine Fläche ohne Verlauf, weil die Schrift ohne Glättung vergrößert wird (ein Verlauf würde grob gerastert)."""
+    return Image.new("RGBA", (16, 9), (150, 150, 150, 255))
+
+
 # Abstände: .. nach links (1, 2, 4, ... 256 px), .. nach rechts
 ABSTAENDE = {}
 for i in range(9):
     ABSTAENDE[chr(0xF801 + i)] = -(1 << i)
     ABSTAENDE[chr(0xF821 + i)] = 1 << i
+SCHLEIER_H = 640  # Titel werden 4-fach gezeichnet, Text bei y = -10: 640 hoch deckt ±1280 GUI-Pixel um die Bildmitte
 schrift = {"providers": [
     {"type": "space", "advances": ABSTAENDE},
     {"type": "bitmap", "file": "hofa:font/gui_hintergrund.png", "height": GUI_H, "ascent": 13, "chars": [""]},
     {"type": "bitmap", "file": "hofa:font/gui_akzent.png", "height": GUI_H, "ascent": 13, "chars": [""]},
+    {"type": "bitmap", "file": "hofa:font/gui_zier.png", "height": 7, "ascent": 7, "chars": [""]},
+    {"type": "bitmap", "file": "hofa:font/schleier.png", "height": SCHLEIER_H, "ascent": SCHLEIER_H // 2 - 3, "chars": [""]},
 ] + [
     # Slot-Rahmen für Reihe r: Oberkante 17 + 18r, also ascent 7 - (17 + 18r - 6)
     {"type": "bitmap", "file": "hofa:font/gui_platz.png", "height": 18, "ascent": -4 - 18 * r, "chars": [chr(0xE010 + r)]}
+    for r in range(6)
+] + [
+    # Favoriten-Stern für Reihe r: Oberkante 14 + 18r (3 px über der Slot-Oberkante), x = Rahmen + 14
+    {"type": "bitmap", "file": "hofa:font/gui_stern.png", "height": 7, "ascent": -1 - 18 * r, "chars": [chr(0xE020 + r)]}
     for r in range(6)
 ]}
 
@@ -332,10 +488,19 @@ dateien = {
     "assets/hofa/textures/block/wegstein_runen.png": png(stein_textur()),
     "assets/hofa/textures/block/wegstein_glyphen.png": png(glyphen_textur()),
     "assets/hofa/textures/block/wegstein_kristall.png": png(kristall_textur()),
+    "assets/hofa/items/wegstein_ring.json": json.dumps(item_definition("hofa:item/wegstein_ring")).encode(),
+    "assets/hofa/items/wegstein_schein.json": json.dumps(item_definition("hofa:item/wegstein_schein")).encode(),
+    "assets/hofa/models/item/wegstein_ring.json": json.dumps(ring_modell, indent=1).encode(),
+    "assets/hofa/models/item/wegstein_schein.json": json.dumps(schein_modell, indent=1).encode(),
+    "assets/hofa/textures/block/wegstein_ring.png": png(ring_textur()),
+    "assets/hofa/textures/block/wegstein_schein.png": png(schein_textur()),
     "assets/hofa/font/gui.json": json.dumps(schrift, indent=1).encode(),
     "assets/hofa/textures/font/gui_hintergrund.png": png(gui_hintergrund()),
     "assets/hofa/textures/font/gui_akzent.png": png(gui_akzent()),
     "assets/hofa/textures/font/gui_platz.png": png(gui_platz()),
+    "assets/hofa/textures/font/gui_stern.png": png(gui_stern()),
+    "assets/hofa/textures/font/gui_zier.png": png(gui_zier()),
+    "assets/hofa/textures/font/schleier.png": png(schleier()),
 }
 tooltip = "assets/hofa/textures/gui/sprites/tooltip/"
 for name, rahmen in [(k, tooltip_rahmen(v)) for k, v in FARBEN.items()] + [("regenbogen", tooltip_regenbogen())]:
@@ -346,10 +511,8 @@ for name, rahmen in [(k, tooltip_rahmen(v)) for k, v in FARBEN.items()] + [("reg
 
 
 def vorschau():
-    """Menü wie im Spiel zusammengesetzt (Hintergrund, Akzent türkis, einige Slots in Farben), 4-fach vergrößert."""
-    fenster = vanilla("gui/container/generic_54").crop((0, 0, GUI_B, 222))
-    unten = vanilla("gui/container/generic_54").crop((0, 126, GUI_B, 222))
-    fenster.paste(unten, (0, GUI_H))
+    """Menü wie im Spiel zusammengesetzt (Hintergrund, Akzent gold, Slots in Farben, Sterne), 4-fach vergrößert."""
+    fenster = vanilla_fenster()
     fenster.alpha_composite(gui_hintergrund())
 
     def gefaerbt(bild, rgb):
@@ -357,17 +520,24 @@ def vorschau():
         r, g, b, a = bild.split()
         return Image.merge("RGBA", (r.point(lambda v: v * r0 // 255), g.point(lambda v: v * g0 // 255),
                                     b.point(lambda v: v * b0 // 255), a))
-    fenster.alpha_composite(gefaerbt(gui_akzent(), FARBEN["tuerkis"]))
+    fenster.alpha_composite(gefaerbt(gui_akzent(), FARBEN["gold"]))
     platz = gui_platz().resize((18, 18), Image.LANCZOS)
-    belegt = [(0, 4, FARBEN["tuerkis"])] + [(1 + i // 7, 1 + i % 7, list(FARBEN.values())[i]) for i in range(11)] \
-        + [(5, c, 0x8C86A6) for c in (0, 2, 4, 6, 8)]
+    stern = gui_stern().resize((7, 7), Image.LANCZOS)
+    belegt = [(0, 4, FARBEN["gold"])] + [(1 + i // 7, 1 + i % 7, list(FARBEN.values())[i]) for i in range(9)] \
+        + [(5, c, 0x8C86A6) for c in (1, 3, 5, 7)]
     for r, c, rgb in belegt:
         fenster.alpha_composite(gefaerbt(platz, rgb), (7 + 18 * c, 17 + 18 * r))
-    return fenster.resize((GUI_B * 4, 222 * 4), Image.NEAREST)
+    for r, c in ((1, 1), (1, 3)):
+        fenster.alpha_composite(gefaerbt(stern, 0xFFD34D), (7 + 18 * c + 14, 14 + 18 * r))
+    zier = gefaerbt(gui_zier(), FARBEN["gold"])
+    fenster.alpha_composite(zier, (60, 6))
+    fenster.alpha_composite(zier, (110, 6))
+    return fenster.resize((GUI_B * 4, GUI_H * 4), Image.NEAREST)
 
 
 vorschau().save(os.path.join(ZIEL, "vorschau_menue.png"))
 glyphen_textur().resize((256, 256), Image.NEAREST).save(os.path.join(ZIEL, "vorschau_runen.png"))
+ring_textur().resize((256, 256), Image.NEAREST).save(os.path.join(ZIEL, "vorschau_ring.png"))
 
 ziel = os.path.join(ZIEL, "HofaServerPack.zip")
 with zipfile.ZipFile(ziel, "w", zipfile.ZIP_DEFLATED) as z:

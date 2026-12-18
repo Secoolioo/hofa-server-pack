@@ -10,6 +10,9 @@ Inhalt (eigenes Design, nur Vanilla-Texturen plus selbst gezeichnete Grafiken):
 - Wegstein-Menü: Schrift `hofa:gui` mit Menü-Hintergrund, Akzent, leuchtenden Slot-Rahmen und Abstandszeichen;
   das Server-Plugin setzt daraus den Fenstertitel zusammen.
 - Tooltip-Stile `hofa:wegstein_<farbe>` mit Rahmen in der Wegstein-Farbe.
+- Runenring `hofa:wegstein_ring` (kreist um die Säule) und Lichtschein `hofa:wegstein_schein` (hinter dem Kristall).
+- Menü-Hintergrund für das ganze Kistenfenster samt Inventar, Favoriten-Sterne, Zierrauten und ein einfarbiger
+  Reise-Schleier (`\ue100`), den der Server als Titel über den Bildschirm legt.
 
 Das Paket wird beim Joinen automatisch vom Server angeboten. Die fertige Datei hängt an den Releases.
 
